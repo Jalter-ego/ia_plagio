@@ -1,4 +1,8 @@
 import { useParams, useNavigate } from "react-router-dom";
+import { sendAnalysisToN8n } from "@/Services/n8nWebhookService";
+import type { N8nWebhookPayload } from "@/Services/n8nWebhookService";
+import { useAuth } from "@/context/AuthContext";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from "@/components/ui/dialog";
 import { useLazyQuery } from "@apollo/client/react";
 import { GET_DOCUMENTO } from "../Services/proyectosGraphQL";
 import { useEffect, useRef, useState } from "react";
@@ -29,6 +33,7 @@ interface GetDocumentoVars {
 }
 
 export default function UploadScanPage() {
+  const { sub: userEmail } = useAuth();
   const { id: proyectoId } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
@@ -123,6 +128,35 @@ export default function UploadScanPage() {
       case "COMPLETADO": return "default";
       case "ERROR": return "destructive";
       default: return "secondary";
+    }
+  };
+
+  // Función para enviar análisis al webhook n8n
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalStatus, setModalStatus] = useState<'success'|'error'|null>(null);
+  const [modalMessage, setModalMessage] = useState<string>("");
+
+  const handleSendAnalysis = async () => {
+    if (!currentDoc) return;
+    const cuerpo = `Análisis completado.\nScore de Plagio: ${currentDoc.score_plagio ?? 0}%\nPáginas: ${currentDoc.page_count ?? 0}\nPalabras: ${currentDoc.word_count ?? 0}\nTiempo de análisis: ${currentDoc.analysis_duration_ms ?? 0} ms`;
+    const payload: N8nWebhookPayload = {
+      message: cuerpo,
+      email_to: userEmail || "",
+      subject: currentDoc.nombre_archivo,
+      cuerpo,
+      whatsapp_to: "59175068674",
+      discord_message: `Documento: ${currentDoc.nombre_archivo} | Score: ${currentDoc.score_plagio ?? 0}% | Páginas: ${currentDoc.page_count ?? 0}`,
+      analisis: JSON.stringify(currentDoc)
+    };
+    try {
+      await sendAnalysisToN8n(payload);
+      setModalStatus('success');
+      setModalMessage("Análisis enviado correctamente a n8n!");
+    } catch (err) {
+      setModalStatus('error');
+      setModalMessage("Error enviando análisis a n8n");
+    } finally {
+      setModalOpen(true);
     }
   };
 
@@ -295,9 +329,27 @@ export default function UploadScanPage() {
                     Tiempo de análisis: {currentDoc.analysis_duration_ms} ms
                   </p>
                 )}
-                <Button onClick={() => navigate(-1)} className="w-full">
+                <Button onClick={() => navigate(-1)} className="w-full mb-2">
                   Ver en Lista de Documentos
                 </Button>
+                <Button onClick={handleSendAnalysis} className="w-full" variant="secondary">
+                  Enviar análisis a n8n
+                </Button>
+                <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+                  <DialogContent>
+                    <DialogHeader>
+                      <DialogTitle>{modalStatus === 'success' ? 'Enviado' : 'Error'}</DialogTitle>
+                      <DialogDescription>{modalMessage}</DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                      <DialogClose asChild>
+                        <Button onClick={() => setModalOpen(false)}>
+                          Cerrar
+                        </Button>
+                      </DialogClose>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
               </div>
             </>
           )}
