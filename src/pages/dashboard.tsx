@@ -14,7 +14,7 @@ import {
   type HistorialItem,
   type Kpis,
 } from "@/Services/biServices";
-import { listarMiembros, type OrganizationUser } from "@/Services/organizationServices"; 
+import { listarMiembros, type OrganizationUser } from "@/Services/organizationServices";
 import { useEffect, useState } from "react";
 import {
   PieChart,
@@ -41,10 +41,16 @@ interface UserKpi {
   historial: HistorialItem[];
 }
 
+// Componente reutilizable para empty state
+const EmptyState = ({ message = "No hay datos disponibles aún. ¡Comienza procesando algunos documentos!" }: { message?: string }) => (
+  <div className="flex flex-col items-center justify-center h-[300px] text-center text-gray-500">
+    <p className="text-sm">{message}</p>
+  </div>
+);
+
 export default function Dashboard() {
   const { currentOrg } = useOrganization();
   const { token } = useAuth();
-
   const [kpis, setKpis] = useState<Kpis | null>(null);
   const [historial, setHistorial] = useState<HistorialItem[]>([]);
   const [topRiesgos, setTopRiesgos] = useState<HistorialItem[]>([]);
@@ -59,7 +65,6 @@ export default function Dashboard() {
 
   const initFetchs = async () => {
     if (!currentOrg?.id || !token) return;
-
     setLoading(true);
     try {
       const [kpisResponse, historialResponse, topRiesgoResponse] = await Promise.all([
@@ -67,14 +72,10 @@ export default function Dashboard() {
         getHistorialGlobal(currentOrg.id, token),
         getTopRiesgoByUser(currentOrg.id, token),
       ]);
-
-      setKpis(kpisResponse ? null : kpisResponse);
-      setHistorial(historialResponse ? [] : historialResponse);
-      setTopRiesgos(topRiesgoResponse ? [] : topRiesgoResponse);
+      setKpis(kpisResponse);
+      setHistorial(historialResponse);
+      setTopRiesgos(topRiesgoResponse.slice(0, 5));
     } catch (error) {
-      setKpis(null);
-      setHistorial([]);
-      setTopRiesgos([]);
       console.error("Error fetching global BI data:", error);
     } finally {
       setLoading(false);
@@ -87,40 +88,27 @@ export default function Dashboard() {
 
   const fetchMembers = async () => {
     if (!currentOrg?.id || !token) return;
-
     setLoadingMembers(true);
     try {
       const membersResponse = await listarMiembros(currentOrg.id, token, { size: 50, page: 0 });
-      const allMembers = membersResponse ? [] : membersResponse;
-      if (allMembers.length === 0) {
-         setLoadingMembers(false);
-         setMembers([]);
-         setUserKpis([]);
-         return;
-      }
-      
-
-      const userKpiPromises = allMembers.slice(0, 10).map(async (member) => { 
+      console.log(membersResponse);
+     
+      const allMembers = membersResponse;
+      console.log(allMembers);
+     
+      const userKpiPromises = allMembers.slice(0, 10).map(async (member) => {
         try {
-          const userKpi = await getKpisByUser(currentOrg.id, token); 
+          const userKpi = await getKpisByUser(currentOrg.id, token);
           const historialUser = await getHistorialByUser(currentOrg.id, token);
-
-          if (userKpi) {
-            return null; 
-          }
-
-          const validHistorial = historialUser ? [] : historialUser;
-          
-          return { user: member, kpis: userKpi, historial: validHistorial };
+          return { user: member, kpis: userKpi, historial: historialUser };
         } catch (err) {
-          console.error(`Error fetching data for user ${member}:`, err);
+          console.error(`Error fetching data for user ${member.userId}:`, err);
           return null;
         }
       });
-
       const resolvedUserKpis = (await Promise.all(userKpiPromises)).filter(Boolean) as UserKpi[];
       console.log(resolvedUserKpis);
-      
+     
       setUserKpis(resolvedUserKpis);
       setMembers(allMembers);
     } catch (error) {
@@ -132,24 +120,29 @@ export default function Dashboard() {
 
   const COLORS = ["#0088FE", "#00C49F", "#FFBB28", "#FF8042"];
 
-  const riskData = kpis
+  // Derivaciones de datos con manejo de null/empty (FIX: chequeo más profundo para kpi_distribucion_riesgo)
+  const riskData = kpis?.kpi_distribucion_riesgo && Object.keys(kpis.kpi_distribucion_riesgo).length > 0
     ? [
-        { name: "Riesgo Alto", value: kpis.kpi_distribucion_riesgo["Riesgo Alto (71-100%)"]?? 0 },
-        { name: "Riesgo Medio", value: kpis.kpi_distribucion_riesgo["Riesgo Medio (26-70%)"]?? 0},
-        { name: "Riesgo Bajo", value: kpis.kpi_distribucion_riesgo["Riesgo Bajo (0-25%)"]?? 0 },
+        { name: "Riesgo Alto", value: kpis.kpi_distribucion_riesgo["Riesgo Alto (71-100%)"] || 0 },
+        { name: "Riesgo Medio", value: kpis.kpi_distribucion_riesgo["Riesgo Medio (26-70%)"] || 0 },
+        { name: "Riesgo Bajo", value: kpis.kpi_distribucion_riesgo["Riesgo Bajo (0-25%)"] || 0 },
       ]
     : [];
 
-  const userComparisonData = userKpis.map((uk) => ({
-    name: uk.user.userId.toString().slice(-4),
-    plagio: uk.kpis.kpi_plagio_promedio ?? 0,
-    documentos: uk.kpis.kpi_documentos_procesados ?? 0,
-  }));
+  const userComparisonData = userKpis.length > 0
+    ? userKpis.map((uk) => ({
+        name: uk.user.userId.toString().slice(-4),
+        plagio: uk.kpis.kpi_plagio_promedio || 0,
+        documentos: uk.kpis.kpi_documentos_procesados || 0,
+      }))
+    : [];
 
-  const aggregatedTrends = historial.map((item) => ({
-    fecha: item.fecha,
-    plagio: item.promedio_plagio,
-  }));
+  const aggregatedTrends = historial.length > 0
+    ? historial.map((item) => ({
+        fecha: item.fecha,
+        plagio: item.promedio_plagio || 0,
+      }))
+    : [];
 
   if (loading) {
     return (
@@ -224,7 +217,7 @@ export default function Dashboard() {
             <CardDescription>Análisis global de plagio por nivel de riesgo.</CardDescription>
           </CardHeader>
           <CardContent>
-            {riskData.length > 0 && riskData.some(d => d.value > 0) ? (
+            {riskData.length > 0 ? (
               <ResponsiveContainer width="100%" height={300}>
                 <PieChart>
                   <Pie
@@ -246,10 +239,8 @@ export default function Dashboard() {
                   <Legend />
                 </PieChart>
               </ResponsiveContainer>
-            ): (
-              <div className="flex h-[300px] w-full items-center justify-center">
-                <p className="text-sm text-gray-500">Aún no hay datos de riesgo para mostrar.</p>
-              </div>
+            ) : (
+              <EmptyState />
             )}
           </CardContent>
         </Card>
@@ -261,17 +252,21 @@ export default function Dashboard() {
             <CardDescription>Promedio de plagio por usuario (top 10).</CardDescription>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={userComparisonData}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="name" />
-                <YAxis />
-                <Tooltip />
-                <Legend />
-                <Bar dataKey="plagio" fill="#8884d8" />
-                <Bar dataKey="documentos" fill="#82ca9d" />
-              </BarChart>
-            </ResponsiveContainer>
+            {userComparisonData.length > 0 ? (
+              <ResponsiveContainer width="100%" height={300}>
+                <BarChart data={userComparisonData}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="name" />
+                  <YAxis />
+                  <Tooltip />
+                  <Legend />
+                  <Bar dataKey="plagio" fill="#8884d8" />
+                  <Bar dataKey="documentos" fill="#82ca9d" />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <EmptyState message="No hay miembros con datos de análisis aún. ¡Invita a más usuarios!" />
+            )}
           </CardContent>
         </Card>
       </div>
@@ -284,18 +279,22 @@ export default function Dashboard() {
             <CardDescription>Evolución del plagio promedio y documentos procesados.</CardDescription>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
-              <LineChart data={historial}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="fecha" />
-                <YAxis yAxisId="left" />
-                <YAxis yAxisId="right" orientation="right" />
-                <Tooltip />
-                <Legend />
-                <Line yAxisId="left" type="monotone" dataKey="promedio_plagio" stroke="#8884d8" name="Plagio %" />
-                <Line yAxisId="right" type="monotone" dataKey="total_documentos" stroke="#82ca9d" name="Documentos" />
-              </LineChart>
-            </ResponsiveContainer>
+            {historial.length > 0 ? (
+              <ResponsiveContainer width="100%" height={300}>
+                <LineChart data={historial}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="fecha" />
+                  <YAxis yAxisId="left" />
+                  <YAxis yAxisId="right" orientation="right" />
+                  <Tooltip />
+                  <Legend />
+                  <Line yAxisId="left" type="monotone" dataKey="promedio_plagio" stroke="#8884d8" name="Plagio %" />
+                  <Line yAxisId="right" type="monotone" dataKey="total_documentos" stroke="#82ca9d" name="Documentos" />
+                </LineChart>
+              </ResponsiveContainer>
+            ) : (
+              <EmptyState />
+            )}
           </CardContent>
         </Card>
 
@@ -306,17 +305,21 @@ export default function Dashboard() {
             <CardDescription>Evolución agregada de riesgos por período.</CardDescription>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
-              <AreaChart data={aggregatedTrends}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="fecha" />
-                <YAxis />
-                <Tooltip />
-                <Area type="monotone" dataKey="plagio" stroke="#8884d8" fill="#8884d8" />
-                <ReferenceLine y={25} label="Bajo" stroke="green" />
-                <ReferenceLine y={70} label="Medio" stroke="orange" />
-              </AreaChart>
-            </ResponsiveContainer>
+            {aggregatedTrends.length > 0 ? (
+              <ResponsiveContainer width="100%" height={300}>
+                <AreaChart data={aggregatedTrends}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="fecha" />
+                  <YAxis />
+                  <Tooltip />
+                  <Area type="monotone" dataKey="plagio" stroke="#8884d8" fill="#8884d8" />
+                  <ReferenceLine y={25} label="Bajo" stroke="green" />
+                  <ReferenceLine y={70} label="Medio" stroke="orange" />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : (
+              <EmptyState />
+            )}
           </CardContent>
         </Card>
       </div>
@@ -348,31 +351,39 @@ export default function Dashboard() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {members.map((member) => {
-                    const userKpiData = userKpis.find((uk) => uk.user.userId === member.userId);
-                    return (
-                      <TableRow key={member.id}>
-                        <TableCell>{member.userId}</TableCell>
-                        <TableCell>
-                          <Badge variant={member.role === "ADMIN" ? "default" : "secondary"}>
-                            {member.role}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={member.status === "ACTIVE" ? "default" : "secondary"}>
-                            {member.status}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>{userKpiData?.kpis.kpi_plagio_promedio?.toFixed(1) ?? "-"}%</TableCell>
-                        <TableCell>{userKpiData?.kpis.kpi_documentos_procesados ?? "-"}</TableCell>
-                        <TableCell>
-                          <Button variant="ghost" size="sm" onClick={() => {/* Ver detalles user */}}>
-                            Ver Detalles
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
+                  {members.length > 0 ? (
+                    members.map((member) => {
+                      const userKpiData = userKpis.find((uk) => uk.user.userId === member.userId);
+                      return (
+                        <TableRow key={member.id}>
+                          <TableCell>{member.userId}</TableCell>
+                          <TableCell>
+                            <Badge variant={member.role === "ADMIN" ? "default" : "secondary"}>
+                              {member.role}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={member.status === "ACTIVE" ? "default" : "secondary"}>
+                              {member.status}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>{userKpiData?.kpis.kpi_plagio_promedio?.toFixed(1) ?? "-"}%</TableCell>
+                          <TableCell>{userKpiData?.kpis.kpi_documentos_procesados ?? "-"}</TableCell>
+                          <TableCell>
+                            <Button variant="ghost" size="sm" onClick={() => {/* Ver detalles user */}}>
+                              Ver Detalles
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={6} className="h-24 text-center text-gray-500">
+                        No hay miembros en la organización aún. ¡Invita a tus colegas!
+                      </TableCell>
+                    </TableRow>
+                  )}
                 </TableBody>
               </Table>
             </div>
@@ -387,17 +398,21 @@ export default function Dashboard() {
           <CardDescription>Análisis de los eventos de mayor riesgo.</CardDescription>
         </CardHeader>
         <CardContent>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={topRiesgos}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="fecha" />
-              <YAxis />
-              <Tooltip />
-              <Legend />
-              <Bar dataKey="promedio_plagio" fill="#8884d8" />
-              <Bar dataKey="total_documentos" fill="#82ca9d" />
-            </BarChart>
-          </ResponsiveContainer>
+          {topRiesgos.length > 0 ? (
+            <ResponsiveContainer width="100%" height={300}>
+              <BarChart data={topRiesgos}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="fecha" />
+                <YAxis />
+                <Tooltip />
+                <Legend />
+                <Bar dataKey="promedio_plagio" fill="#8884d8" />
+                <Bar dataKey="total_documentos" fill="#82ca9d" />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <EmptyState />
+          )}
         </CardContent>
       </Card>
     </div>
